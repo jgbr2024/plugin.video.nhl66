@@ -25,13 +25,13 @@ class GameStatus(Enum):
 
 class Game:
 
-    def __init__(self, id: int, datetime: datetime, away_team: Team, home_team: Team, status: GameStatus, content_ids: List[str] = [], winner: Optional[Team] = None):
+    def __init__(self, id: int, datetime: datetime, away_team: Team, home_team: Team, status: GameStatus, content_ids: List[str] = None, winner: Optional[Team] = None):
         self.id = id
         self.datetime = datetime
         self.status = status
         self.away_team = away_team
         self.home_team = home_team
-        self.content_ids = content_ids
+        self.content_ids = content_ids if content_ids is not None else []
         self.winner = winner
         self.thumbnail = get_thumbnail_url(self.home_team.abbreviation, self.away_team.abbreviation)
         self.poster    = get_poster_url   (self.home_team.abbreviation, self.away_team.abbreviation)
@@ -45,7 +45,10 @@ class Game:
         links: list[Link] = []
         for i in stateshot['links']:
             link: Link = Link.from_response(i, self)
-            if link is not None and link.content_id in self.content_ids:
+            if link is not None and (
+                link.content_id in self.content_ids
+                or str(link.media_event_id) in self.content_ids
+            ):
                 links.append(link)
         Script.log(f'{str(len(links))} links found.', lvl = Script.DEBUG)
         return links
@@ -89,7 +92,7 @@ class Game:
         stateshot = get_stateshot(skip_cache)
         for i in stateshot['games']:
             game = Game.from_response(i)
-            if game.id == id:
+            if game is not None and str(game.id) == str(id):
                 return game
         return None
 
@@ -97,30 +100,35 @@ class Game:
     @classmethod
     def from_response(cls, response):
         try:
+            if not isinstance(response, dict):
+                return None
             # Datetime
-            dt = datetime.fromisoformat(response['start_datetime'].replace('Z','+00:00'))
+            start_datetime = response.get('start_datetime')
+            if not start_datetime or not isinstance(start_datetime, str):
+                raise ValueError('Missing game start datetime')
+            dt = datetime.fromisoformat(start_datetime.replace('Z','+00:00'))
             # Get teams
-            away_team = Team.from_abbreviation(response['away_abr'])
-            home_team = Team.from_abbreviation(response['home_abr'])
+            away_team = Team.from_abbreviation(response.get('away_abr', ''))
+            home_team = Team.from_abbreviation(response.get('home_abr', ''))
             if away_team is None:
                 Script.log('Unable to parse home team.', lvl = Script.ERROR)
-                raise
+                raise ValueError('Unknown away team')
             elif home_team is None:
                 Script.log('Unable to parse away team.', lvl = Script.ERROR)
-                raise
+                raise ValueError('Unknown home team')
             # Get the winner
             winner = None
-            if response['winner'] == 'A':
+            if response.get('winner') == 'A':
                 winner = away_team
-            elif response['winner'] == 'H':
+            elif response.get('winner') == 'H':
                 winner = home_team
             # Get the status
             status = GameStatus.UNKNOWN
-            if response['status'] == 'P':
+            if response.get('status') == 'P':
                 status = GameStatus.PREGAME
-            elif response['status'] == 'I':
+            elif response.get('status') == 'I':
                 status = GameStatus.LIVE
-            elif response['status'] == 'F':
+            elif response.get('status') == 'F':
                 status = GameStatus.FINAL
             else:
                 Script.log(f'Unknown game status identifier: "{response["status"]}".', lvl = Script.WARNING)

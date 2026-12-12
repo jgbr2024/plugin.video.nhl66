@@ -26,20 +26,24 @@ class LinkProvider(Enum):
     UNKNOWN = 0
     NHLTV = 1
     ESPN = 2
+    SPORTSNET = 3
 
 
 class Link:
 
-    def __init__(self, id: int, content_id: str, url: Optional[str], status: LinkStatus, provider: LinkProvider, datetime: datetime, game = None, premium_flavor: str = None):
+    def __init__(self, id: int, content_id: str, url: Optional[str], status: LinkStatus, provider: LinkProvider, datetime: datetime, game = None, premium_flavor: str = None, flavor_id: str = None, media_event_id: int = None):
         self.id = id
         self.content_id = content_id
-        self.stream = content_id.split('|')[3]
+        parts = content_id.split('|')
+        self.stream = parts[3] if len(parts) > 3 else str(content_id)
         self.url = url
         self.status = status
         self.provider = provider
         self.datetime = datetime
         self._game = game
         self.premium_flavor = premium_flavor
+        self.flavor_id = flavor_id
+        self.media_event_id = media_event_id
 
 
     def get_game(self, skip_cache: bool = False):
@@ -61,6 +65,8 @@ class Link:
             label = f'NHL.TV - {label}'
         elif self.provider == LinkProvider.ESPN:
             label = f'ESPN - {label}'
+        elif self.provider == LinkProvider.SPORTSNET:
+            label = f'Sportsnet - {label}'
         if self.status == LinkStatus.LIVE:
             label = f'{bold(color(Script.localize(labels.get("live")), "limegreen"))} - {label}'
         elif self.status == LinkStatus.REPLAY:
@@ -121,7 +127,7 @@ class Link:
         stateshot = get_stateshot(skip_cache)
         for i in stateshot['links']:
             link = Link.from_response(i)
-            if link.id == id:
+            if link is not None and str(link.id) == str(id):
                 return link
         return None
 
@@ -129,14 +135,21 @@ class Link:
     @classmethod
     def from_response(cls, response, game = None):
         try:
+            if not isinstance(response, dict):
+                return None
             # Datetime
-            dt = datetime.fromisoformat(response['event_datetime'].replace('Z','+00:00'))
+            event_datetime = response.get('event_datetime')
+            if not event_datetime or not isinstance(event_datetime, str):
+                raise ValueError('Missing link event datetime')
+            dt = datetime.fromisoformat(event_datetime.replace('Z','+00:00'))
             # Provider
             provider = LinkProvider.UNKNOWN
             if 'nhl' in response['provider'].lower():
                 provider = LinkProvider.NHLTV
             elif 'espn' in response['provider'].lower():
                 provider = LinkProvider.ESPN
+            elif 'sportsnet' in response['provider'].lower():
+                provider = LinkProvider.SPORTSNET
             else:
                 Script.log(f'Unknown link provider identifier: "{response["provider"]}".', lvl = Script.WARNING)
             # Url
@@ -168,7 +181,18 @@ class Link:
                 flavors = response.get('flavors', [])
                 if len(flavors) > 0:
                     premium_flavor = flavors[0].get('unique_id', None)
-            return Link(id=response['id'], content_id=response['content_id'], url=url, status=status, provider=provider, datetime=dt, game=game, premium_flavor=premium_flavor)
+            return Link(
+                id=response['id'],
+                content_id=response['content_id'],
+                url=url,
+                status=status,
+                provider=provider,
+                datetime=dt,
+                game=game,
+                premium_flavor=premium_flavor,
+                flavor_id=response.get('flavor_id'),
+                media_event_id=response.get('media_event_id'),
+            )
         except:
             Script.log(f'Unable to parse the following link:', lvl = Script.ERROR)
             Script.log(f'{json.dumps(response, indent=4)}', lvl = Script.ERROR)

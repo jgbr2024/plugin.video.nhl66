@@ -204,7 +204,12 @@ def play_link(plugin: Resolver, link_id, premium):
         raise NotificationError('Link Not Found', 'Cannot find the requested link.')
     
     # Retrieve the url
-    url = PremiumLinkGenerator.generate_premium_link(link) if premium else link.url
+    if premium:
+        url = PremiumLinkGenerator.generate_premium_link(link)
+    elif link.media_event_id:
+        url = PremiumLinkGenerator.generate_link(link)
+    else:
+        url = link.url
     if url is None:
         raise NotificationError('Unavailable', 'This link is not available yet.')
 
